@@ -307,13 +307,13 @@ export async function startManualLogin(accountId: string): Promise<{ status: "re
 }
 
 function isLinkedInPage(page: Page): boolean {
-  try { return /(^|\\.)linkedin\\.com$/i.test(new URL(page.url()).hostname); }
+  try { return /(^|\.)linkedin\.com$/i.test(new URL(page.url()).hostname); }
   catch { return false; }
 }
 
 async function persistPendingIfAuthenticated(accountId: string, pending: PendingLogin): Promise<boolean> {
   if (pending.finishing) return false;
-  if (!isLinkedInPage(pending.page) || !(/\\/feed\\//.test(pending.page.url()) || /linkedin\\.com\\/sales\\//.test(pending.page.url()))) return false;
+  if (!isLinkedInPage(pending.page) || !(/\/feed\//.test(pending.page.url()) || /linkedin\.com\/sales\//.test(pending.page.url()))) return false;
   pending.finishing = true;
   try {
     await persistLogin(accountId, pending.ctx, pending.page);
@@ -334,7 +334,7 @@ async function getActivePendingLogin(accountId: string): Promise<PendingLogin | 
     return null;
   }
   if (pending.finishing) return pending;
-  if (!isLinkedInPage(pending.page)) return null;
+  if (!isLinkedInPage(pending.page)) { await clearPendingLogin(accountId); return null; }
   return pending;
 }
 
@@ -367,7 +367,7 @@ export async function controlManualLogin(
     await page.keyboard.insertText(input.text);
   } else if (kind === "key") {
     const allowed = new Set(["Enter", "Tab", "Shift+Tab", "Backspace", "Delete", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Space"]);
-    if (typeof input.key !== "string" || !(allowed.has(input.key) || (input.key.length === 1 && /^[\\x20-\\x7e]$/.test(input.key)))) throw new Error("Unsupported key");
+    if (typeof input.key !== "string" || !(allowed.has(input.key) || (input.key.length === 1 && /^[\x20-\x7e]$/.test(input.key)))) throw new Error("Unsupported key");
     await page.keyboard.press(input.key);
   } else if (kind === "scroll") {
     if (!Number.isFinite(input.deltaY) || Math.abs(input.deltaY!) > 800) throw new Error("Invalid scroll distance");
