@@ -1,6 +1,8 @@
 import type { NextApiRequest, NextApiResponse } from "next";
 import { getDb } from "@/lib/db";
-import { startHeadlessLogin, submitLoginChallenge, awaitLoginApproval } from "@/lib/linkedin/session";
+import { getServerSession } from "next-auth/next";
+import { authOptions } from "@/pages/api/auth/[...nextauth]";
+import { startHeadlessLogin, submitLoginChallenge, awaitLoginApproval, startManualLogin, cancelManualLogin } from "@/lib/linkedin/session";
 
 /**
  * Server-side headless LinkedIn login.
@@ -22,6 +24,25 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (!account) return res.status(404).json({ error: "Account not found" });
 
   const { step } = req.body as { step?: string };
+  if (step === "manual-start" || step === "manual-cancel") {
+    const session = await getServerSession(req, res, authOptions);
+    if (!session) return res.status(401).json({ error: "Not authenticated" });
+    const origin = req.headers.origin;
+    const forwardedHost = req.headers["x-forwarded-host"];
+    const requestHost = Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost || req.headers.host;
+    const configuredHost = process.env.NEXTAUTH_URL ? new URL(process.env.NEXTAUTH_URL).host : requestHost;
+    if (!origin || (new URL(origin).host !== requestHost && new URL(origin).host !== configuredHost)) return res.status(403).json({ error: "Invalid origin" });
+    try {
+      if (step === "manual-start") {
+        res.setHeader("Cache-Control", "private, no-store, max-age=0");
+        return res.json(await startManualLogin(id));
+      }
+      await cancelManualLogin(id);
+      return res.json({ status: "cancelled" });
+    } catch (error) {
+      return res.status(500).json({ error: (error as Error).message });
+    }
+  }
 
   try {
     if (step === "verify") {
