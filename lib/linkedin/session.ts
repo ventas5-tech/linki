@@ -522,7 +522,7 @@ export async function startHeadlessLogin(
       await ctx.close();
       return result;
     }
-    if (result.status === "challenge" && result.kind !== "captcha") {
+    if (result.status === "challenge") {
       pendingLogins.set(accountId, { ctx, page, createdAt: Date.now() });
       return result;
     }
