@@ -11,7 +11,7 @@ import {
 
 function sameOrigin(req: NextApiRequest): boolean {
   const origin = req.headers.origin;
-  if (!origin) return false;
+  if (!origin) return req.headers["sec-fetch-site"] === "same-origin";
   try {
     const originHost = new URL(origin).host;
     const forwardedHost = req.headers["x-forwarded-host"];
