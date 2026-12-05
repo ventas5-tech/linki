@@ -2,6 +2,20 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { getDb } from "@/lib/db";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/pages/api/auth/[...nextauth]";
+function sameOrigin(req: NextApiRequest): boolean {
+  const origin = req.headers.origin;
+  if (!origin) return false;
+  try {
+    const originHost = new URL(origin).host;
+    const forwardedHost = req.headers["x-forwarded-host"];
+    const requestHost = Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost || req.headers.host;
+    const configuredHost = process.env.NEXTAUTH_URL ? new URL(process.env.NEXTAUTH_URL).host : requestHost;
+    return originHost === requestHost || originHost === configuredHost;
+  } catch {
+    return false;
+  }
+}
+
 import { startHeadlessLogin, submitLoginChallenge, awaitLoginApproval, startManualLogin, cancelManualLogin } from "@/lib/linkedin/session";
 
 /**
@@ -27,11 +41,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
   if (step === "manual-start" || step === "manual-cancel") {
     const session = await getServerSession(req, res, authOptions);
     if (!session) return res.status(401).json({ error: "Not authenticated" });
-    const origin = req.headers.origin;
-    const forwardedHost = req.headers["x-forwarded-host"];
-    const requestHost = Array.isArray(forwardedHost) ? forwardedHost[0] : forwardedHost || req.headers.host;
-    const configuredHost = process.env.NEXTAUTH_URL ? new URL(process.env.NEXTAUTH_URL).host : requestHost;
-    if (!origin || (new URL(origin).host !== requestHost && new URL(origin).host !== configuredHost)) return res.status(403).json({ error: "Invalid origin" });
+    if (!sameOrigin(req)) return res.status(403).json({ error: "Invalid origin" });
     try {
       if (step === "manual-start") {
         res.setHeader("Cache-Control", "private, no-store, max-age=0");
