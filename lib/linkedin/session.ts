@@ -267,9 +267,9 @@ export type LoginResult =
   | { status: "challenge"; kind: "otp" | "app" | "captcha" | "unknown"; message: string }
   | { status: "error"; message: string };
 
-type PendingLogin = { ctx: BrowserContext; page: Page; createdAt: number };
+type PendingLogin = { ctx: BrowserContext; page: Page; createdAt: number; finishing?: boolean };
 const pendingLogins: Map<string, PendingLogin> = new Map();
-const PENDING_TTL_MS = 10 * 60_000;
+const PENDING_TTL_MS = 15 * 60_000;
 
 // PIN/verification-code input. Named ids first, then type-based fallbacks for
 // LinkedIn's React checkpoint pages (which use dynamic ids). Safe: the login
@@ -284,6 +284,106 @@ async function clearPendingLogin(accountId: string): Promise<void> {
     try { await p.ctx.close(); } catch { /* already gone */ }
   }
 }
+
+/** Start a temporary, user-controlled LinkedIn browser session on the server. */
+export async function startManualLogin(accountId: string): Promise<{ status: "ready" }> {
+  sweepPendingLogins();
+  await clearPendingLogin(accountId);
+  const db = getDb();
+  const account = db.prepare("SELECT id FROM accounts WHERE id = ?").get(accountId);
+  if (!account) throw new Error("Account not found");
+
+  const b = await getBrowser(true);
+  const ctx = await b.newContext(contextOptions());
+  try {
+    const page = await ctx.newPage();
+    await page.goto("https://www.linkedin.com/login", { waitUntil: "domcontentloaded", timeout: 30_000 });
+    pendingLogins.set(accountId, { ctx, page, createdAt: Date.now() });
+    return { status: "ready" };
+  } catch (error) {
+    try { await ctx.close(); } catch { /* ignore */ }
+    throw error;
+  }
+}
+
+function isLinkedInPage(page: Page): boolean {
+  try { return /(^|\\.)linkedin\\.com$/i.test(new URL(page.url()).hostname); }
+  catch { return false; }
+}
+
+async function persistPendingIfAuthenticated(accountId: string, pending: PendingLogin): Promise<boolean> {
+  if (pending.finishing) return false;
+  if (!isLinkedInPage(pending.page) || !(/\\/feed\\//.test(pending.page.url()) || /linkedin\\.com\\/sales\\//.test(pending.page.url()))) return false;
+  pending.finishing = true;
+  try {
+    await persistLogin(accountId, pending.ctx, pending.page);
+    await clearPendingLogin(accountId);
+    return true;
+  } catch (error) {
+    pending.finishing = false;
+    throw error;
+  }
+}
+
+async function getActivePendingLogin(accountId: string): Promise<PendingLogin | null> {
+  sweepPendingLogins();
+  const pending = pendingLogins.get(accountId);
+  if (!pending) return null;
+  if (Date.now() - pending.createdAt > PENDING_TTL_MS) {
+    await clearPendingLogin(accountId);
+    return null;
+  }
+  if (pending.finishing) return pending;
+  if (!isLinkedInPage(pending.page)) return null;
+  return pending;
+}
+
+/** Screenshot is returned only to the authenticated Linki session that started this login. */
+export async function getManualLoginScreenshot(accountId: string): Promise<{ status: "ready" | "authenticated" | "expired" | "finishing"; image?: string }> {
+  const pending = await getActivePendingLogin(accountId);
+  if (!pending) return { status: "expired" };
+  if (pending.finishing) return { status: "finishing" };
+  if (await persistPendingIfAuthenticated(accountId, pending)) return { status: "authenticated" };
+  const image = await pending.page.screenshot({ type: "png" });
+  return { status: "ready", image: image.toString("base64") };
+}
+
+export async function controlManualLogin(
+  accountId: string,
+  input: { kind?: string; x?: number; y?: number; text?: string; key?: string; deltaY?: number }
+): Promise<{ status: "ready" | "authenticated" | "expired" | "finishing" }> {
+  const pending = await getActivePendingLogin(accountId);
+  if (!pending) return { status: "expired" };
+  if (pending.finishing) return { status: "finishing" };
+  const { page } = pending;
+  const kind = input.kind;
+  if (kind === "click") {
+    if (!Number.isFinite(input.x) || !Number.isFinite(input.y) || input.x! < 0 || input.y! < 0 || input.x! >= 1920 || input.y! >= 1080) {
+      throw new Error("Click position is outside the browser window");
+    }
+    await page.mouse.click(input.x!, input.y!);
+  } else if (kind === "type") {
+    if (typeof input.text !== "string" || input.text.length < 1 || input.text.length > 160) throw new Error("Invalid text input");
+    await page.keyboard.insertText(input.text);
+  } else if (kind === "key") {
+    const allowed = new Set(["Enter", "Tab", "Shift+Tab", "Backspace", "Delete", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", "Space"]);
+    if (typeof input.key !== "string" || !(allowed.has(input.key) || (input.key.length === 1 && /^[\\x20-\\x7e]$/.test(input.key)))) throw new Error("Unsupported key");
+    await page.keyboard.press(input.key);
+  } else if (kind === "scroll") {
+    if (!Number.isFinite(input.deltaY) || Math.abs(input.deltaY!) > 800) throw new Error("Invalid scroll distance");
+    await page.mouse.wheel(0, input.deltaY!);
+  } else {
+    throw new Error("Unsupported browser action");
+  }
+  pending.createdAt = Date.now();
+  if (await persistPendingIfAuthenticated(accountId, pending)) return { status: "authenticated" };
+  return { status: "ready" };
+}
+
+export async function cancelManualLogin(accountId: string): Promise<void> {
+  await clearPendingLogin(accountId);
+}
+
 
 function sweepPendingLogins(): void {
   const now = Date.now();
