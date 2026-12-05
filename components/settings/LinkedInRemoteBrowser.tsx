@@ -17,6 +17,7 @@ export default function LinkedInRemoteBrowser({
   const imageRef = useRef<HTMLImageElement>(null);
   const completedRef = useRef(false);
   const actionQueue = useRef<Promise<void>>(Promise.resolve());
+  const pointerStart = useRef<{ x: number; y: number } | null>(null);
 
   const loadScreen = useCallback(async () => {
     try {
@@ -96,14 +97,31 @@ export default function LinkedInRemoteBrowser({
     }).catch(() => {});
   }
 
-  function clickScreen(event: React.MouseEvent<HTMLImageElement>) {
+  function screenPoint(event: React.MouseEvent<HTMLImageElement>) {
     const img = imageRef.current;
-    if (!img) return;
-    event.currentTarget.parentElement?.focus();
+    if (!img) return null;
     const rect = img.getBoundingClientRect();
-    const x = Math.round(((event.clientX - rect.left) / rect.width) * img.naturalWidth);
-    const y = Math.round(((event.clientY - rect.top) / rect.height) * img.naturalHeight);
-    send({ kind: "click", x, y });
+    return {
+      x: Math.round(((event.clientX - rect.left) / rect.width) * img.naturalWidth),
+      y: Math.round(((event.clientY - rect.top) / rect.height) * img.naturalHeight),
+    };
+  }
+
+  function beginScreenGesture(event: React.MouseEvent<HTMLImageElement>) {
+    event.currentTarget.parentElement?.focus();
+    pointerStart.current = screenPoint(event);
+  }
+
+  function endScreenGesture(event: React.MouseEvent<HTMLImageElement>) {
+    const start = pointerStart.current;
+    const end = screenPoint(event);
+    pointerStart.current = null;
+    if (!start || !end) return;
+    if (Math.hypot(end.x - start.x, end.y - start.y) > 6) {
+      send({ kind: "drag", x1: start.x, y1: start.y, x2: end.x, y2: end.y });
+    } else {
+      send({ kind: "click", x: end.x, y: end.y });
+    }
   }
 
   function handleKey(event: React.KeyboardEvent<HTMLDivElement>) {
@@ -116,7 +134,7 @@ export default function LinkedInRemoteBrowser({
     const allowed = new Set(["Enter", "Tab", "Backspace", "Delete", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", " "]);
     if (allowed.has(event.key)) {
       event.preventDefault();
-      send({ kind: "key", key: event.key === " " ? "Space" : event.key });
+      send({ kind: "key", key: event.key === " " ? "Space" : event.key === "Tab" && event.shiftKey ? "Shift+Tab" : event.key });
     }
   }
 
@@ -150,7 +168,8 @@ export default function LinkedInRemoteBrowser({
             src={image}
             alt="Pantalla del navegador temporal de LinkedIn"
             draggable={false}
-            onClick={clickScreen}
+            onMouseDown={beginScreenGesture}
+            onMouseUp={endScreenGesture}
             className="block w-full h-auto cursor-crosshair select-none"
           />
         ) : (
