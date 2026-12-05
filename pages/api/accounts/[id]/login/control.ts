@@ -51,6 +51,10 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
       kind?: string;
       x?: number;
       y?: number;
+      x1?: number;
+      y1?: number;
+      x2?: number;
+      y2?: number;
       text?: string;
       key?: string;
       deltaY?: number;
