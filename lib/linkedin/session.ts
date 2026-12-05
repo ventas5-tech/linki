@@ -350,14 +350,26 @@ export async function getManualLoginScreenshot(accountId: string): Promise<{ sta
 
 export async function controlManualLogin(
   accountId: string,
-  input: { kind?: string; x?: number; y?: number; text?: string; key?: string; deltaY?: number }
+  input: { kind?: string; x?: number; y?: number; x1?: number; y1?: number; x2?: number; y2?: number; text?: string; key?: string; deltaY?: number }
 ): Promise<{ status: "ready" | "authenticated" | "expired" | "finishing" }> {
   const pending = await getActivePendingLogin(accountId);
   if (!pending) return { status: "expired" };
   if (pending.finishing) return { status: "finishing" };
   const { page } = pending;
   const kind = input.kind;
-  if (kind === "click") {
+  if (kind === "drag") {
+    const points = [input.x1, input.y1, input.x2, input.y2];
+    if (points.some((n) => !Number.isFinite(n) || n! < 0 || n! >= 1920) || input.y1! >= 1080 || input.y2! >= 1080) {
+      throw new Error("Drag position is outside the browser window");
+    }
+    await page.mouse.move(input.x1!, input.y1!);
+    await page.mouse.down();
+    try {
+      await page.mouse.move(input.x2!, input.y2!, { steps: 12 });
+    } finally {
+      await page.mouse.up();
+    }
+  } else if (kind === "click") {
     if (!Number.isFinite(input.x) || !Number.isFinite(input.y) || input.x! < 0 || input.y! < 0 || input.x! >= 1920 || input.y! >= 1080) {
       throw new Error("Click position is outside the browser window");
     }
