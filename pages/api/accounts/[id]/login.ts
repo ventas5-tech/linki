@@ -2,6 +2,7 @@ import type { NextApiRequest, NextApiResponse } from "next";
 import { getDb } from "@/lib/db";
 import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/pages/api/auth/[...nextauth]";
+import { startHeadlessLogin, submitLoginChallenge, awaitLoginApproval, startManualLogin, cancelManualLogin } from "@/lib/linkedin/session";
 function sameOrigin(req: NextApiRequest): boolean {
   const origin = req.headers.origin;
   if (!origin) return false;
@@ -16,7 +17,6 @@ function sameOrigin(req: NextApiRequest): boolean {
   }
 }
 
-import { startHeadlessLogin, submitLoginChallenge, awaitLoginApproval, startManualLogin, cancelManualLogin } from "@/lib/linkedin/session";
 
 /**
  * Server-side headless LinkedIn login.
