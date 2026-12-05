@@ -16,6 +16,7 @@ export default function LinkedInRemoteBrowser({
   const [busy, setBusy] = useState(false);
   const imageRef = useRef<HTMLImageElement>(null);
   const completedRef = useRef(false);
+  const actionQueue = useRef<Promise<void>>(Promise.resolve());
 
   const loadScreen = useCallback(async () => {
     try {
@@ -63,60 +64,65 @@ export default function LinkedInRemoteBrowser({
     };
   }, [loadScreen]);
 
-  async function send(action: Record<string, unknown>) {
-    if (busy || completedRef.current) return;
-    setBusy(true);
-    try {
-      const response = await fetch(`/api/accounts/${accountId}/login/control`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(action),
-      });
-      const data = (await response.json()) as ControlResult;
-      if (data.status === "authenticated") {
-        if (!completedRef.current) {
-          completedRef.current = true;
-          onComplete();
+  function send(action: Record<string, unknown>) {
+    if (completedRef.current) return;
+    actionQueue.current = actionQueue.current.then(async () => {
+      if (completedRef.current) return;
+      setBusy(true);
+      try {
+        const response = await fetch(`/api/accounts/${accountId}/login/control`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(action),
+        });
+        const data = (await response.json()) as ControlResult;
+        if (data.status === "authenticated") {
+          if (!completedRef.current) {
+            completedRef.current = true;
+            onComplete();
+          }
+        } else if (data.status === "expired") {
+          setStatus("expired");
+        } else if (!response.ok) {
+          setStatus("error");
+        } else {
+          await loadScreen();
         }
-      } else if (data.status === "expired") {
-        setStatus("expired");
-      } else {
-        await loadScreen();
+      } catch {
+        setStatus("error");
+      } finally {
+        setBusy(false);
       }
-    } catch {
-      setStatus("error");
-    } finally {
-      setBusy(false);
-    }
+    }).catch(() => {});
   }
 
-  function clickScreen(event: React.MouseEvent<HTMLDivElement>) {
+  function clickScreen(event: React.MouseEvent<HTMLImageElement>) {
     const img = imageRef.current;
     if (!img) return;
     const rect = img.getBoundingClientRect();
     const x = Math.round(((event.clientX - rect.left) / rect.width) * img.naturalWidth);
     const y = Math.round(((event.clientY - rect.top) / rect.height) * img.naturalHeight);
-    void send({ kind: "click", x, y });
+    send({ kind: "click", x, y });
   }
 
   function handleKey(event: React.KeyboardEvent<HTMLDivElement>) {
     if (event.ctrlKey || event.altKey || event.metaKey) return;
     if (event.key.length === 1) {
       event.preventDefault();
-      void send({ kind: "type", text: event.key });
+      send({ kind: "type", text: event.key });
       return;
     }
     const allowed = new Set(["Enter", "Tab", "Backspace", "Delete", "Escape", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Home", "End", " "]);
     if (allowed.has(event.key)) {
       event.preventDefault();
-      void send({ kind: "key", key: event.key === " " ? "Space" : event.key });
+      send({ kind: "key", key: event.key === " " ? "Space" : event.key });
     }
   }
 
   function handleWheel(event: React.WheelEvent<HTMLDivElement>) {
     event.preventDefault();
     const deltaY = Math.max(-800, Math.min(800, Math.round(event.deltaY)));
-    void send({ kind: "scroll", deltaY });
+    send({ kind: "scroll", deltaY });
   }
 
   async function cancel() {
@@ -127,7 +133,7 @@ export default function LinkedInRemoteBrowser({
   return (
     <div className="flex flex-col gap-3">
       <div className="rounded-lg bg-info/10 text-info text-xs p-3">
-        Sesión temporal y privada del navegador de Linki. Inicia sesión en LinkedIn desde esta pantalla y resuelve cualquier verificación manualmente. No compartas la contraseña ni cookies por el chat. La sesión temporal se cierra sola a los 15 minutos.
+        Sesión temporal privada del navegador de Linki. Inicia sesión en LinkedIn desde esta pantalla y resuelve cualquier verificación manualmente. No compartas la contraseña ni cookies por el chat. Se cierra tras 15 minutos sin actividad.
       </div>
       <div
         className="w-full overflow-hidden rounded-lg border border-base-300 bg-black focus:outline-none focus:ring-2 focus:ring-primary"
@@ -152,12 +158,12 @@ export default function LinkedInRemoteBrowser({
           </div>
         )}
       </div>
-      <p className="text-xs text-base-content/50">Haz clic en la pantalla para enfocar un campo; luego escribe o usa Tab y Enter. Vigencia máxima: 15 minutos.</p>
+      <p className="text-xs text-base-content/50">Haz clic en la pantalla para enfocar un campo; luego escribe o usa Tab y Enter. La pantalla y las acciones solo se comparten dentro de tu sesión iniciada en Linki.</p>
       {status === "expired" && <p className="text-sm text-warning">Vuelve a iniciar el acceso temporal desde Ajustes.</p>}
-      {status === "error" && <p className="text-sm text-error">No se pudo conectar con el navegador. Intenta actualizar la pantalla.</p>}
+      {status === "error" && <p className="text-sm text-error">No se pudo conectar con el navegador. Actualiza la pantalla para reintentar.</p>}
       <div className="modal-action mt-0">
         <button type="button" onClick={() => void loadScreen()} disabled={busy} className="px-3 py-1.5 rounded-lg text-sm border border-base-300 hover:bg-base-300/50">Actualizar</button>
-        <button type="button" onClick={() => void cancel()} className="px-3 py-1.5 rounded-lg text-sm text-base-content/60 hover:bg-base-300/50">Cerrar sesión temporal</button>
+        <button type="button" onClick={() => void cancel()} className="px-3 py-1.5 rounded-lg text-sm text-base-content/60 hover:bg-base-300/50">Cerrar acceso temporal</button>
       </div>
     </div>
   );
