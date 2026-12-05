@@ -1,5 +1,6 @@
 import Head from "next/head";
 import { useState, useEffect } from "react";
+import LinkedInRemoteBrowser from "@/components/settings/LinkedInRemoteBrowser";
 import { useRouter } from "next/router";
 import { GetServerSideProps } from "next";
 import { useSession } from "next-auth/react";
@@ -236,7 +237,7 @@ function LinkedInTab({ initialAccounts }: { initialAccounts: LiAccount[] }) {
   const [authMode, setAuthMode] = useState<"login" | "cookies">("login");
   const [authForm, setAuthForm] = useState({ li_at: "", document_cookie: "" });
   const [loginForm, setLoginForm] = useState({ email: "", password: "", code: "" });
-  const [loginStage, setLoginStage] = useState<"creds" | "code" | "approve">("creds");
+  const [loginStage, setLoginStage] = useState<"creds" | "code" | "approve" | "manual">("creds");
   const [challengeMsg, setChallengeMsg] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
 
@@ -250,6 +251,7 @@ function LinkedInTab({ initialAccounts }: { initialAccounts: LiAccount[] }) {
   }
 
   function closeAuthModal() {
+    if (authModal && loginStage === "manual") void fetch(`/api/accounts/${authModal}/login/manual-cancel`, { method: "POST" }).catch(() => {});
     setAuthModal(null);
     setLoginStage("creds");
     setChallengeMsg("");
@@ -280,8 +282,9 @@ function LinkedInTab({ initialAccounts }: { initialAccounts: LiAccount[] }) {
       closeAuthModal();
       refresh();
     } else if (data.status === "challenge" && data.kind === "captcha") {
-      toast.error(data.message);
-      setAuthMode("cookies");
+      setChallengeMsg(data.message ?? "LinkedIn requiere completar una verificación manual.");
+      setLoginForm((f) => ({ ...f, password: "" }));
+      setLoginStage("manual");
     } else if (data.status === "challenge") {
       setChallengeMsg(data.message ?? "");
       if (data.kind === "app") {
@@ -293,6 +296,27 @@ function LinkedInTab({ initialAccounts }: { initialAccounts: LiAccount[] }) {
       }
     } else {
       toast.error(data.message ?? "Login failed");
+    }
+  }
+
+  async function startManualLogin() {
+    if (!authModal) return;
+    setAuthLoading(true);
+    try {
+      const res = await fetch(`/api/accounts/${authModal}/login`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ step: "manual-start" }),
+      });
+      const data = await res.json();
+      if (!res.ok) { toast.error(data.error ?? "Could not open the server browser"); return; }
+      setLoginForm((f) => ({ ...f, password: "", code: "" }));
+      setChallengeMsg("");
+      setLoginStage("manual");
+    } catch {
+      toast.error("Could not open the server browser");
+    } finally {
+      setAuthLoading(false);
     }
   }
 
@@ -555,6 +579,14 @@ function LinkedInTab({ initialAccounts }: { initialAccounts: LiAccount[] }) {
 
             {authMode === "login" ? (
               <form onSubmit={submitLogin} className="flex flex-col gap-3">
+                {loginStage === "manual" ? (
+                  <LinkedInRemoteBrowser
+                    accountId={authModal}
+                    onComplete={() => { toast.success("LinkedIn authenticated on the server"); closeAuthModal(); refresh(); }}
+                    onCancel={() => { setLoginStage("creds"); setChallengeMsg(""); }}
+                  />
+                ) : (
+                  <>
                 <p className="text-xs text-base-content/50 -mt-1">
                   Logs in on the server under the runner&apos;s exact browser fingerprint and captures all cookies. LinkedIn may ask for a code or a device approval.
                 </p>
@@ -582,11 +614,14 @@ function LinkedInTab({ initialAccounts }: { initialAccounts: LiAccount[] }) {
                   </div>
                 )}
                 <div className="modal-action mt-1">
+                  <button type="button" className="inline-flex items-center px-3 py-1.5 rounded-lg text-sm border border-base-300 hover:bg-base-300/50 transition-colors disabled:opacity-50" onClick={() => void startManualLogin()} disabled={authLoading}>Open secure browser</button>
                   <button type="button" className="inline-flex items-center px-3 py-1.5 rounded-lg text-sm text-base-content/60 hover:text-base-content hover:bg-base-300/50 transition-colors" onClick={closeAuthModal}>Cancel</button>
                   <button type="submit" className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg text-sm font-medium bg-primary text-primary-content hover:bg-primary/90 transition-colors disabled:opacity-50" disabled={authLoading}>
                     {authLoading ? <span className="loading loading-spinner loading-xs" /> : loginStage === "creds" ? "Log in" : loginStage === "approve" ? "I approved — Continue" : "Verify code"}
                   </button>
                 </div>
+                  </>
+                )}
               </form>
             ) : (
               <>
