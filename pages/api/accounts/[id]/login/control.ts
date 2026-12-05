@@ -3,10 +3,8 @@ import { getServerSession } from "next-auth/next";
 import { authOptions } from "@/pages/api/auth/[...nextauth]";
 import { getDb } from "@/lib/db";
 import {
-  cancelManualLogin,
   controlManualLogin,
   getManualLoginScreenshot,
-  startManualLogin,
 } from "@/lib/linkedin/session";
 
 function sameOrigin(req: NextApiRequest): boolean {
