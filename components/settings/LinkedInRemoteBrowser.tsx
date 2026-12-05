@@ -99,6 +99,7 @@ export default function LinkedInRemoteBrowser({
   function clickScreen(event: React.MouseEvent<HTMLImageElement>) {
     const img = imageRef.current;
     if (!img) return;
+    event.currentTarget.parentElement?.focus();
     const rect = img.getBoundingClientRect();
     const x = Math.round(((event.clientX - rect.left) / rect.width) * img.naturalWidth);
     const y = Math.round(((event.clientY - rect.top) / rect.height) * img.naturalHeight);
